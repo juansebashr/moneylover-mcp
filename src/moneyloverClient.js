@@ -236,6 +236,11 @@ export class MoneyloverClient {
       displayDate: ensureDateString(params.date ?? params.Date)
     };
 
+    // Transfer support: link a destination wallet so Money Lover records a 2-way transfer.
+    if (params.withAccount ?? params.WithAccount) {
+      payload.withAccount = ensureString(params.withAccount ?? params.WithAccount, 'withAccount');
+    }
+
     return this.#postJson('/transaction/add', payload);
   }
 
