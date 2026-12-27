@@ -240,7 +240,7 @@ const isAuthError = error => {
     return true;
   }
   const message = error.message?.toLowerCase?.() ?? '';
-  return message.includes('unauth') || message.includes('token');
+  return message.includes('unauth') || message.includes('not authorized') || message.includes('token');
 };
 
 const runWithResolvedToken = async (providedToken, fn) => {
@@ -447,7 +447,11 @@ const registerMoneyloverTools = server => {
         with: z
           .array(z.string())
           .optional()
-          .describe('Optional array of related parties')
+          .describe('Optional array of related parties'),
+        withAccount: z
+          .string()
+          .optional()
+          .describe('Optional destination wallet id to record a 2-way transfer (link source and destination)')
       }
     },
     async ({ token, ...payload }) => {
@@ -459,7 +463,8 @@ const registerMoneyloverTools = server => {
             amount: payload.amount,
             note: payload.note,
             date: payload.date,
-            with: payload.with
+            with: payload.with,
+            withAccount: payload.withAccount
           })
         );
         return formatSuccess(data ?? {});

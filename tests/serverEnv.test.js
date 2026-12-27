@@ -358,4 +358,61 @@ describe('Money Lover MCP server env token resolution', () => {
     expect(removeToken).toHaveBeenCalledWith('user@example.com');
     expect(writeToken).toHaveBeenCalledWith('user@example.com', 'refreshed-token');
   });
+
+  it('refreshes env token when API returns "Not authorized error" without code 1/401', async () => {
+    process.env.EMAIL = 'user@example.com';
+    process.env.PASSWORD = 'secret';
+
+    const getToken = vi.fn().mockResolvedValue('refreshed-token-2');
+    let callCount = 0;
+
+    class MockError extends Error {
+      constructor(message, { code } = {}) {
+        super(message);
+        this.code = code;
+      }
+    }
+
+    class MockClient {
+      constructor(token) {
+        this.token = token;
+      }
+
+      getWallets() {
+        callCount += 1;
+        if (callCount === 1) {
+          throw new MockError('Not authorized error', { code: 400 });
+        }
+        return { token: this.token };
+      }
+
+      static getToken = getToken;
+    }
+
+    vi.doMock('../src/moneyloverClient.js', () => ({
+      MoneyloverClient: MockClient,
+      MoneyloverApiError: MockError
+    }));
+
+    const readToken = vi.fn().mockResolvedValueOnce('stale-token').mockResolvedValue(null);
+    const writeToken = vi.fn().mockResolvedValue();
+    const removeToken = vi.fn().mockResolvedValue();
+
+    vi.doMock('../src/tokenCache.js', () => ({
+      readToken,
+      writeToken,
+      removeToken
+    }));
+
+    const { __test } = await import('../src/server.js');
+    __test.clearEnvTokenCache();
+
+    const result = await __test.runWithClient(undefined, client => client.getWallets());
+
+    expect(result).toEqual({ token: 'refreshed-token-2' });
+    expect(callCount).toBe(2);
+    expect(getToken).toHaveBeenCalledTimes(1);
+    expect(removeToken).toHaveBeenCalledWith('user@example.com');
+    expect(writeToken).toHaveBeenCalledWith('user@example.com', 'refreshed-token-2');
+  });
 });

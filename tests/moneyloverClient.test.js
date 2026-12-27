@@ -305,6 +305,18 @@ describe('MoneyloverClient', () => {
       expect(body.amount).toBe('5000');
       expect(body.displayDate).toBe('2026-04-18');
       expect(body.note).toBe('test');
+      expect(body.withAccount).toBeUndefined();
+    });
+
+    it('addTransaction forwards withAccount for 2-way transfers', async () => {
+      global.fetch.mockResolvedValueOnce(allCatsOk([{ _id: 'cat-g1', account: 'w1', name: 'Transfer', metadata: 'transfer' }]));
+      global.fetch.mockResolvedValueOnce(ok({ _id: 'new-xfer' }));
+
+      await new MoneyloverClient('t').addTransaction({
+        walletId: 'w1', categoryId: 'cat-g1', amount: '5000', date: '2026-04-18', note: 'transfer', withAccount: 'w2'
+      });
+      const body = JSON.parse(global.fetch.mock.calls[1][1].body);
+      expect(body.withAccount).toBe('w2');
     });
 
     it('addTransaction resolves wallet-specific category to global ID', async () => {
