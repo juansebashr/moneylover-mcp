@@ -275,6 +275,29 @@ Response:  { "_id": "webXXX...", "amount": 50000, "note": "Lunch", "displayDate"
 
 > **Category ID resolution:** Passing a wallet-specific category ID is safe — `add_transaction` resolves it internally. If resolution fails (category not found in either list), the original ID is used as a fallback.
 
+### `transfer_money`
+
+Transfers money between two wallets. Transfer categories are resolved automatically. Use `toAmount` for cross-currency transfers and `fee` to include a transfer fee.
+
+**Required:** `fromWalletId`, `toWalletId` (must differ), `amount` (positive number or decimal string), `date` (YYYY-MM-DD)  
+**Optional:** `toAmount`, `note`, `fromNote`, `toNote`, `excludeReport` (boolean, default `false`), `fee`, `feeCategoryId` (required when `fee` is set), `feeWalletId` (defaults to `fromWalletId`), `feeNote`, `outgoingCategoryId`, `incomingCategoryId`
+
+```
+Prompt: "Transfer 1,000,000 VND from Checking to Savings on 2026-12-30 with note 'Monthly savings', excluded from reports."
+```
+
+```json
+Tool call: transfer_money({
+  fromWalletId:  "590f65bec16649948da1f4cfb94870c6",
+  toWalletId:    "77e6152aa680449ab7028bb8f9f95fe7",
+  amount:        1000000,
+  date:          "2026-12-30",
+  note:          "Monthly savings",
+  excludeReport: true
+})
+Response:  { "ids": ["web5dd79520441a1b6a04214237e18c2", "web42c7b5ab149e181517212ad69df4c"] }
+```
+
 ### `edit_transaction`
 
 Updates a transaction. The Money Lover API is **full-replace** — every field must be supplied on every edit. Fetch the current transaction with `get_transactions` first if you only have the ID.

@@ -20,6 +20,27 @@ const ensureString = (value, name) => {
   return value.trim();
 };
 
+const ensurePositiveAmount = (value, name) => {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) {
+      throw new Error(`${name} must be a positive number`);
+    }
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      throw new Error(`${name} must be a positive number`);
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      throw new Error(`${name} must be a positive number`);
+    }
+    return parsed;
+  }
+  throw new Error(`${name} must be a positive number`);
+};
+
 const ensureDateString = date => {
   if (!date) {
     throw new Error('date is required');
@@ -239,6 +260,112 @@ export class MoneyloverClient {
     return this.#postJson('/transaction/add', payload);
   }
 
+  async transferMoney(params) {
+    if (!params || typeof params !== 'object') {
+      throw new Error('params is required');
+    }
+
+    const fromWalletId = ensureString(params.fromWalletId, 'fromWalletId');
+    const toWalletId = ensureString(params.toWalletId, 'toWalletId');
+    if (fromWalletId === toWalletId) {
+      throw new Error('fromWalletId and toWalletId must be different wallets');
+    }
+
+    const amount = ensurePositiveAmount(params.amount, 'amount');
+    const toAmount = params.toAmount != null && params.toAmount !== ''
+      ? ensurePositiveAmount(params.toAmount, 'toAmount')
+      : amount;
+    const displayDate = ensureDateString(params.date);
+    const excludeReport = Boolean(params.excludeReport ?? false);
+    const sharedNote = typeof params.note === 'string' ? params.note : '';
+    const fromNote = typeof params.fromNote === 'string' ? params.fromNote : sharedNote;
+    const toNote = typeof params.toNote === 'string' ? params.toNote : sharedNote;
+
+    const hasFee = params.fee != null && params.fee !== '';
+    const hasFeeMeta =
+      (params.feeWalletId != null && String(params.feeWalletId).trim() !== '') ||
+      (params.feeCategoryId != null && String(params.feeCategoryId).trim() !== '') ||
+      (params.feeNote != null && String(params.feeNote).trim() !== '');
+    if (!hasFee && hasFeeMeta) {
+      throw new Error('fee is required when feeWalletId, feeCategoryId, or feeNote is provided');
+    }
+
+    const feeAmount = hasFee ? ensurePositiveAmount(params.fee, 'fee') : null;
+    const feeWalletId = hasFee && params.feeWalletId != null && params.feeWalletId !== ''
+      ? ensureString(params.feeWalletId, 'feeWalletId')
+      : fromWalletId;
+    const rawFeeCategoryId = hasFee ? ensureString(params.feeCategoryId, 'feeCategoryId') : null;
+    const rawOutgoingCategoryId = params.outgoingCategoryId != null && params.outgoingCategoryId !== ''
+      ? ensureString(params.outgoingCategoryId, 'outgoingCategoryId')
+      : null;
+    const rawIncomingCategoryId = params.incomingCategoryId != null && params.incomingCategoryId !== ''
+      ? ensureString(params.incomingCategoryId, 'incomingCategoryId')
+      : null;
+
+    const allCats = await this.getAllCategories();
+    const allCatsList = Array.isArray(allCats) ? allCats : Object.values(allCats ?? {});
+
+    const outgoingCategoryId = await this.#resolveTransferCategoryId(
+      allCatsList,
+      fromWalletId,
+      'IS_OUTGOING_TRANSFER',
+      rawOutgoingCategoryId
+    );
+    const incomingCategoryId = await this.#resolveTransferCategoryId(
+      allCatsList,
+      toWalletId,
+      'IS_INCOMING_TRANSFER',
+      rawIncomingCategoryId
+    );
+
+    const transactions = [
+      {
+        account: fromWalletId,
+        category: outgoingCategoryId,
+        amount,
+        note: fromNote,
+        displayDate,
+        exclude_report: excludeReport,
+        with: [],
+        related: true
+      },
+      {
+        account: toWalletId,
+        category: incomingCategoryId,
+        amount: toAmount,
+        note: toNote,
+        displayDate,
+        exclude_report: excludeReport,
+        with: [],
+        related: true
+      }
+    ];
+
+    if (feeAmount !== null) {
+      const feeCategoryId = await this.#resolveGlobalCategoryId(
+        feeWalletId,
+        rawFeeCategoryId,
+        allCatsList
+      );
+      transactions.push({
+        account: feeWalletId,
+        category: feeCategoryId,
+        amount: feeAmount,
+        note: typeof params.feeNote === 'string' ? params.feeNote : sharedNote,
+        displayDate,
+        exclude_report: excludeReport,
+        with: [],
+        related: true,
+        isFee: true
+      });
+    }
+
+    return this.#postJson('/transaction/add-multi', {
+      action: 'transfermoney',
+      transactions
+    });
+  }
+
   async editTransaction(id, params = {}) {
     const walletId = ensureString(params.walletId, 'walletId');
     const categoryId = ensureString(params.categoryId, 'categoryId');
@@ -338,16 +465,40 @@ export class MoneyloverClient {
 
   // ===== Internal =====
 
-  async #resolveGlobalCategoryId(walletId, categoryId) {
-    const allCats = await this.getAllCategories();
-    const list = Array.isArray(allCats) ? allCats : Object.values(allCats ?? {});
-    if (list.some(c => c._id === categoryId)) return categoryId;
+  async #resolveGlobalCategoryId(walletId, categoryId, cachedAllCatsList = null) {
+    let allList = cachedAllCatsList;
+    if (!allList) {
+      const allCats = await this.getAllCategories();
+      allList = Array.isArray(allCats) ? allCats : Object.values(allCats ?? {});
+    }
+    if (allList.some(c => c._id === categoryId)) return categoryId;
     const walletCats = await this.getCategories(walletId);
     const walletList = Array.isArray(walletCats) ? walletCats : Object.values(walletCats ?? {});
     const match = walletList.find(c => c._id === categoryId);
     if (!match) return categoryId;
-    const global = list.find(c => c.account === walletId && c.name === match.name && c.metadata === match.metadata);
+    const global = allList.find(c => c.account === walletId && c.name === match.name && c.metadata === match.metadata);
     return global ? global._id : categoryId;
+  }
+
+  async #resolveTransferCategoryId(allCatsList, walletId, metadata, explicitCategoryId) {
+    if (explicitCategoryId) {
+      return this.#resolveGlobalCategoryId(walletId, explicitCategoryId, allCatsList);
+    }
+    const direct = allCatsList.find(c => c.account === walletId && c.metadata === metadata);
+    if (direct) return direct._id;
+
+    const walletCats = await this.getCategories(walletId);
+    const walletList = Array.isArray(walletCats) ? walletCats : Object.values(walletCats ?? {});
+    const localMatch = walletList.find(c => c.metadata === metadata);
+    if (localMatch) {
+      const mappedByName = allCatsList.find(c => c.account === walletId && c.name === localMatch.name);
+      if (mappedByName) return mappedByName._id;
+      return localMatch._id;
+    }
+
+    throw new Error(
+      `No ${metadata} transfer category found for wallet ${walletId}; supply outgoingCategoryId/incomingCategoryId explicitly`
+    );
   }
 
   #authHeaders() {

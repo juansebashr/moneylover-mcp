@@ -469,6 +469,78 @@ const registerMoneyloverTools = server => {
     }
   );
 
+  const positiveAmountSchema = z.union([
+    z.number().finite().positive(),
+    z
+      .string()
+      .regex(/^\s*(?:0*[1-9]\d*(?:\.\d+)?|0+(?:\.\d*[1-9]\d*))\s*$/, 'Must be a positive decimal number')
+  ]);
+
+  server.registerTool(
+    'transfer_money',
+    {
+      title: 'Transfer Money Between Wallets',
+      description:
+        'Record an atomic 2-way transfer between two Money Lover wallets via /transaction/add-multi (creates linked outgoing and incoming transfer legs, plus an optional transfer fee).',
+      inputSchema: {
+        fromWalletId: z.string().min(1).describe('Source wallet identifier'),
+        toWalletId: z.string().min(1).describe('Destination wallet identifier (must differ from fromWalletId)'),
+        amount: positiveAmountSchema.describe('Transfer amount in the source wallet currency'),
+        toAmount: positiveAmountSchema
+          .optional()
+          .describe('Optional destination amount for cross-currency transfers (defaults to amount)'),
+        date: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .describe('Transfer date in YYYY-MM-DD format'),
+        note: z.string().optional().describe('Optional note applied to both legs'),
+        fromNote: z.string().optional().describe('Optional note override for the outgoing leg'),
+        toNote: z.string().optional().describe('Optional note override for the incoming leg'),
+        excludeReport: z
+          .boolean()
+          .optional()
+          .describe('Exclude transfer legs from income/expense reports (default false)'),
+        fee: positiveAmountSchema.optional().describe('Optional transfer fee amount'),
+        feeCategoryId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Category ID for the transfer fee (required when fee is provided)'),
+        feeWalletId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Optional wallet ID charged for the fee (defaults to fromWalletId)'),
+        feeNote: z.string().optional().describe('Optional note for the fee leg'),
+        outgoingCategoryId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Optional override for the source wallet IS_OUTGOING_TRANSFER category ID'),
+        incomingCategoryId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Optional override for the destination wallet IS_INCOMING_TRANSFER category ID')
+      }
+    },
+    async payload => {
+      try {
+        const data = await runWithClient(undefined, client => client.transferMoney(payload));
+        const wrapped = Array.isArray(data)
+          ? { transactions: data }
+          : data && typeof data === 'object'
+            ? data
+            : data == null
+              ? {}
+              : { result: data };
+        return formatSuccess(wrapped);
+      } catch (error) {
+        return formatError(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+  );
+
   // ===== Additional read tools =====
 
   const walletIdArgument = {
