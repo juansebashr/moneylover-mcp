@@ -1,6 +1,6 @@
 # Money Lover MCP Server
 
-Node.js implementation of a Model Context Protocol (MCP) server that wraps the unofficial Money Lover REST API. The server exposes 27 MCP tools covering authentication, wallets, categories, transactions, events, debts, and static configuration — enabling AI assistants or MCP-compatible clients to query and manage personal finance data.
+Node.js implementation of a Model Context Protocol (MCP) server that wraps the unofficial Money Lover REST API. The server exposes 34 MCP tools covering authentication, wallets, categories, transactions, wallet transfers, events, debts, and static configuration — enabling AI assistants or MCP-compatible clients to query and manage personal finance data.
 
 <a href="https://glama.ai/mcp/servers/@ferdhika31/moneylover-mcp">
   <img width="380" height="200" src="https://glama.ai/mcp/servers/@ferdhika31/moneylover-mcp/badge" alt="Money Lover Server MCP server" />
@@ -10,7 +10,7 @@ Node.js implementation of a Model Context Protocol (MCP) server that wraps the u
 
 - Auto-authentication via `EMAIL`/`PASSWORD` environment variables — no token passing required for most tools.
 - 23 read tools covering user info, wallets, categories, transactions, events, debts, icons, providers, and static config.
-- 4 write tools: create, update, and delete transactions, wallets, and categories.
+- 10 write tools: create, update, and delete transactions, wallets, and categories, plus transfers between wallets.
 - Large responses truncated automatically to keep LLM context manageable (configurable via `limit` parameter).
 - Stdio-based server compatible with Claude Code, Claude Desktop, Cursor, and any MCP host.
 - Token caching per email under `~/.moneylover-mcp/` with automatic refresh on auth errors.
@@ -121,6 +121,7 @@ And enable it in `.claude/settings.json`:
 |------|-------------|-----------|
 | `get_transactions` | Transactions in a date range. | `walletId`, `startDate`, `endDate` (YYYY-MM-DD) |
 | `add_transaction` | Create a transaction. Category IDs from `get_categories` are resolved to global IDs automatically. | `walletId`, `categoryId`, `amount`, `date`; optional `note`, `with` |
+| `transfer_money` | Transfer money between wallets. Transfer categories are resolved automatically. | `fromWalletId`, `toWalletId`, `amount`, `date`; optional `toAmount`, `note`, `fromNote`, `toNote`, `excludeReport`, `fee`, `feeCategoryId`, `feeWalletId`, `feeNote`, `outgoingCategoryId`, `incomingCategoryId` |
 | `edit_transaction` | Update a transaction. The API requires the full payload on every edit — fetch the transaction first if you need current values. `categoryId` is resolved to global automatically. | `transactionId`, `walletId`, `categoryId`, `amount`, `date`; optional `note`, `with` |
 | `delete_transaction` | Delete a transaction. | `transactionId` |
 | `search_transactions` | Free-form search with optional filters. | optional `filters`, `limit` (default 20) |

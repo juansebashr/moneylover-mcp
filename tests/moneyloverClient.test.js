@@ -397,7 +397,200 @@ describe('MoneyloverClient', () => {
       expect(body).toEqual({ _id: 'cat1' });
     });
 
+    it('transferMoney posts linked outgoing and incoming legs to /transaction/add-multi', async () => {
+      global.fetch.mockResolvedValueOnce(
+        allCatsOk([
+          { _id: 'cat-out-w1', account: 'w1', name: 'Outgoing Transfer', metadata: 'IS_OUTGOING_TRANSFER' },
+          { _id: 'cat-in-w2', account: 'w2', name: 'Incoming Transfer', metadata: 'IS_INCOMING_TRANSFER' }
+        ])
+      );
+      global.fetch.mockResolvedValueOnce(ok({ ids: ['tx1', 'tx2'] }));
 
+      const data = await new MoneyloverClient('t').transferMoney({
+        fromWalletId: 'w1',
+        toWalletId: 'w2',
+        amount: 500000,
+        date: '2026-12-30',
+        note: 'Move to savings',
+        excludeReport: true
+      });
 
+      expect(data).toEqual({ ids: ['tx1', 'tx2'] });
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      expect(global.fetch.mock.calls[1][0]).toBe('https://web.moneylover.me/api/transaction/add-multi');
+      expect(JSON.parse(global.fetch.mock.calls[1][1].body)).toEqual({
+        action: 'transfermoney',
+        transactions: [
+          {
+            account: 'w1',
+            category: 'cat-out-w1',
+            amount: 500000,
+            note: 'Move to savings',
+            displayDate: '2026-12-30',
+            exclude_report: true,
+            with: [],
+            related: true
+          },
+          {
+            account: 'w2',
+            category: 'cat-in-w2',
+            amount: 500000,
+            note: 'Move to savings',
+            displayDate: '2026-12-30',
+            exclude_report: true,
+            with: [],
+            related: true
+          }
+        ]
+      });
+    });
+
+    it('transferMoney supports cross-currency toAmount and optional transfer fee leg', async () => {
+      global.fetch.mockResolvedValueOnce(
+        allCatsOk([
+          { _id: 'cat-out-w1', account: 'w1', name: 'Outgoing Transfer', metadata: 'IS_OUTGOING_TRANSFER' },
+          { _id: 'cat-in-w2', account: 'w2', name: 'Incoming Transfer', metadata: 'IS_INCOMING_TRANSFER' },
+          { _id: 'cat-fee-w1', account: 'w1', name: 'Fees & Charges', metadata: 'fees' }
+        ])
+      );
+      global.fetch.mockResolvedValueOnce(ok({ ids: ['tx1', 'tx2', 'tx3'] }));
+
+      await new MoneyloverClient('t').transferMoney({
+        fromWalletId: 'w1',
+        toWalletId: 'w2',
+        amount: '2500000',
+        toAmount: '100',
+        date: '2026-12-30',
+        note: 'Top up USD',
+        fee: '11000',
+        feeCategoryId: 'cat-fee-w1',
+        feeNote: 'Wire fee'
+      });
+
+      const body = JSON.parse(global.fetch.mock.calls[1][1].body);
+      expect(body.action).toBe('transfermoney');
+      expect(body.transactions).toHaveLength(3);
+      expect(body.transactions[0].amount).toBe(2500000);
+      expect(body.transactions[1].amount).toBe(100);
+      expect(body.transactions[2]).toEqual({
+        account: 'w1',
+        category: 'cat-fee-w1',
+        amount: 11000,
+        note: 'Wire fee',
+        displayDate: '2026-12-30',
+        exclude_report: false,
+        with: [],
+        related: true,
+        isFee: true
+      });
+    });
+
+    it('transferMoney validates distinct wallets, positive amounts, and fee rules without network calls', async () => {
+      const client = new MoneyloverClient('t');
+      await expect(
+        client.transferMoney({ fromWalletId: 'w1', toWalletId: 'w1', amount: 100, date: '2026-12-30' })
+      ).rejects.toThrow(/different wallets/);
+
+      for (const badAmount of [0, -5, Number.NaN, Number.POSITIVE_INFINITY, '0', '0.00', '-5', '1e5', '1,000', '   ']) {
+        await expect(
+          client.transferMoney({ fromWalletId: 'w1', toWalletId: 'w2', amount: badAmount, date: '2026-12-30' })
+        ).rejects.toThrow(/positive number/);
+      }
+
+      await expect(
+        client.transferMoney({ fromWalletId: 'w1', toWalletId: 'w2', amount: 100, toAmount: '-1', date: '2026-12-30' })
+      ).rejects.toThrow(/toAmount/);
+
+      await expect(
+        client.transferMoney({ fromWalletId: 'w1', toWalletId: 'w2', amount: 100, fee: 0, date: '2026-12-30' })
+      ).rejects.toThrow(/fee must be a positive number/);
+
+      await expect(
+        client.transferMoney({ fromWalletId: 'w1', toWalletId: 'w2', amount: 100, fee: 5, feeCategoryId: '   ', date: '2026-12-30' })
+      ).rejects.toThrow(/feeCategoryId/);
+
+      await expect(
+        client.transferMoney({ fromWalletId: 'w1', toWalletId: 'w2', amount: 100, feeWalletId: 'w2', date: '2026-12-30' })
+      ).rejects.toThrow(/fee is required/);
+
+      await expect(
+        client.transferMoney({ fromWalletId: 'w1', toWalletId: 'w2', amount: 100, outgoingCategoryId: '   ', date: '2026-12-30' })
+      ).rejects.toThrow(/outgoingCategoryId/);
+
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it('transferMoney supports custom feeWalletId, per-leg notes, and wallet-category fallback', async () => {
+      // getAllCategories lacks IS_OUTGOING_TRANSFER for w1, has IS_INCOMING_TRANSFER for w2 and global fee cat for w2
+      global.fetch.mockResolvedValueOnce(
+        allCatsOk([
+          { _id: 'cat-in-w2', account: 'w2', name: 'Incoming Transfer', metadata: 'IS_INCOMING_TRANSFER' },
+          { _id: 'cat-fee-w2-global', account: 'w2', name: 'Bank Fee', metadata: 'fees' }
+        ])
+      );
+      // getCategories(w1) fallback finds local IS_OUTGOING_TRANSFER
+      global.fetch.mockResolvedValueOnce(
+        allCatsOk([{ _id: 'cat-out-w1-local', account: 'w1', name: 'Outgoing Transfer', metadata: 'IS_OUTGOING_TRANSFER' }])
+      );
+      // getCategories(w2) resolves wallet-specific feeCategoryId to global ID
+      global.fetch.mockResolvedValueOnce(
+        allCatsOk([{ _id: 'cat-fee-w2-local', account: 'w2', name: 'Bank Fee', metadata: 'fees' }])
+      );
+      global.fetch.mockResolvedValueOnce(ok({ ids: ['tx1', 'tx2', 'tx3'] }));
+
+      await new MoneyloverClient('t').transferMoney({
+        fromWalletId: 'w1',
+        toWalletId: 'w2',
+        amount: 1000,
+        date: '2026-12-30',
+        note: 'Shared',
+        fromNote: 'Out note',
+        toNote: 'In note',
+        fee: 50,
+        feeWalletId: 'w2',
+        feeCategoryId: 'cat-fee-w2-local'
+      });
+
+      const body = JSON.parse(global.fetch.mock.calls[3][1].body);
+      expect(body.transactions[0].category).toBe('cat-out-w1-local');
+      expect(body.transactions[0].note).toBe('Out note');
+      expect(body.transactions[1].category).toBe('cat-in-w2');
+      expect(body.transactions[1].note).toBe('In note');
+      expect(body.transactions[2]).toMatchObject({
+        account: 'w2',
+        category: 'cat-fee-w2-global',
+        amount: 50,
+        note: 'Shared',
+        isFee: true
+      });
+    });
+
+    it('transferMoney throws clearly when source or destination wallet has no transfer category', async () => {
+      global.fetch.mockResolvedValueOnce(allCatsOk([]));
+      global.fetch.mockResolvedValueOnce(allCatsOk([]));
+
+      await expect(
+        new MoneyloverClient('t').transferMoney({
+          fromWalletId: 'w1',
+          toWalletId: 'w2',
+          amount: 1000,
+          date: '2026-12-30'
+        })
+      ).rejects.toThrow(/IS_OUTGOING_TRANSFER/);
+
+      global.fetch.mockResolvedValueOnce(
+        allCatsOk([{ _id: 'cat-out-w1', account: 'w1', name: 'Outgoing Transfer', metadata: 'IS_OUTGOING_TRANSFER' }])
+      );
+      global.fetch.mockResolvedValueOnce(allCatsOk([]));
+
+      await expect(
+        new MoneyloverClient('t').transferMoney({
+          fromWalletId: 'w1',
+          toWalletId: 'w2',
+          amount: 1000,
+          date: '2026-12-30'
+        })
+      ).rejects.toThrow(/IS_INCOMING_TRANSFER/);
+    });
   });
 });
